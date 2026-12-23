@@ -147,13 +147,9 @@ priv fn layout_key(layout: macos.keyboard.Layout, text: str) -> u32 fails { Pars
 }
 
 priv fn hex_code(text: str) -> u32 fails { ParseError } {
-    if text.is_empty() { fail .InvalidKeyHex }
-    let value: u64 = 0
-    for i in 0..text.len() {
-        let c = text.byte(i)
-        let digit: u8 = if c <= '9' { c - '0' } else { (c | 32) - 'a' + 10 }
-        value = value * 16 + digit.to_u64()
-        if value > 0xFFFF_FFFF { fail .InvalidKeyHex }
+    let value = try { std.num.parse_u64_radix(text, 16)? } catch {
+        std.Malformed { .. } | std.Overflow => fail .InvalidKeyHex
     }
+    if value > 0xFFFF_FFFF { fail .InvalidKeyHex }
     value.to_u32()
 }

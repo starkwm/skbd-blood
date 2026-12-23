@@ -9,7 +9,6 @@ Package {
             "dispatch_*",
             "posix_spawn*",
             "_NSGetEnviron",
-            "_NSGetExecutablePath",
             "calloc",
             "close",
             "confstr",

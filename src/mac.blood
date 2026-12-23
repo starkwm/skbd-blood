@@ -28,7 +28,6 @@ pub shareable extern service Mac {
     fn geteuid() -> u32 = "geteuid"
     fn getpwuid(uid: u32) -> u64 = "getpwuid"
     fn sysctlbyname(name: std.ffi.CStr, old: u64, mut old_length: u64, new: u64, new_length: u64) -> i32 = "sysctlbyname"
-    fn executable_path(buffer: u64, mut size: u32) -> i32 = "_NSGetExecutablePath"
     fn environ() -> u64 = "_NSGetEnviron"
 
     fn kqueue() -> i32 = "kqueue"

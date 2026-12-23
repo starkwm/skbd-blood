@@ -1,25 +1,25 @@
 /// `skbd` binds keyboard shortcuts to shell commands.
 namespace skbd
 
+/// The status `sysexits.h` gives a usage error, as the Swift version exits with.
+priv const EX_USAGE: u8 = 64
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.sys.FsSys, macos.Live, Mac, std.Unsafe } {
-        let request = try { parse_arguments(std.os.args())? } catch {
-            UsageError { message } => {
-                std.sys.Stdio.eprintln(message)
-                return 64
-            }
+        let arguments = try {
+            let given = cli.try_parse_env_as<Arguments>("", "")?
+            // An empty path would resolve to the current directory and load every file in it.
+            if given.config == .Some("") { fail cli.refuse("error: the path for '--config <path>' is empty") }
+            given
+        } catch {
+            usage => return if cli.report(usage) == 0 { 0 } else { EX_USAGE }
         }
-        match request {
-            .Help => print(HELP)
-            .Version => print("skbd ${VERSION}\n")
-            .Run { config } => {
-                let path = match config {
-                    .Some(given) => given.clone()
-                    .None => std.path.join(home_directory(), ".config/skbd/skbdrc")
-                }
-                run(absolute(path), default_lock_path())
-            }
+        if arguments.version { return print("skbd ${VERSION}\n") }
+        let path = match arguments.config {
+            .Some(given) => given.clone()
+            .None => std.path.join(home_directory(), ".config/skbd/skbdrc")
         }
+        run(absolute(path), default_lock_path())
     }
 }
 

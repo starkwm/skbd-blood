@@ -1,3 +1,7 @@
+<p align="center">
+    <img src="docs/skbd-blood-banner.png" alt="skbd-blood" width="600">
+</p>
+
 # skbd-blood
 
 Experimental [Blood](https://blood-lang.org/) port of [skbd](https://github.com/starkwm/skbd), the keyboard shortcut daemon for macOS.

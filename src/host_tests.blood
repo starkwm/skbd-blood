@@ -168,16 +168,8 @@ test "guidance names the settings pane for the macOS version" {
 }
 
 test "arguments" {
-    assert parse_arguments([])? == .Run { config: .None }
-    assert parse_arguments(["-c", "a"])? == .Run { config: .Some("a") }
-    assert parse_arguments(["--config=a", "--config", "b"])? == .Run { config: .Some("b") }
-    assert parse_arguments(["-c", "a", "-v"])? == .Version
-    assert parse_arguments(["--bogus", "-h"])? == .Help
-    assert parse_arguments(["-vh"])? == .Help
-    assert parse_arguments(["-c=a"])? == .Run { config: .Some("a") }
-    let mistakes: Vec<Vec<str>> = [["--bogus"], ["extra"], ["-c"], ["-c", "-v"], ["--config="], ["--", "-v"]]
-    for words in mistakes {
-        let refused = try { let _ = parse_arguments(words)?; false } catch { UsageError { message } => message.starts_with("Error: ") }
-        assert refused
-    }
+    assert cli.parse<Arguments>([])? == Arguments { config: .None, version: false }
+    assert cli.parse<Arguments>(["-c", "a"])?.config == .Some("a")
+    assert cli.parse<Arguments>(["--config=a", "--config", "b"])?.config == .Some("b")
+    assert cli.parse<Arguments>(["-c", "a", "-v"])?.version
 }

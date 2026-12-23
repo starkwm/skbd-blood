@@ -35,8 +35,9 @@ Everything except starting commands runs on the main thread. Commands start on a
 ## Differences from the Swift version
 
 - Shortcuts follow the keyboard layout when it changes. If the new layout lacks a key the configuration uses, the old bindings stay.
-- Help and usage errors call the command `skbd`; the Swift version prints `arguments`.
-- Usage errors do not suggest similar option names, and `-c -h` prints help.
+- Options are parsed by the standard library's `cli` package, so help and usage errors are worded differently, and `--completions <shell>` prints a completion script for bash, zsh or fish.
+- `-c` takes the next word even if it starts with a dash, and `-c=path` means a file named `=path`. Use `-c path` or `--config=path`.
+- An unknown option is an error even when `--help` follows it.
 - Files hidden only by the Finder's hidden flag are loaded from a configuration directory. Dotfiles are still skipped.
 
 ## License

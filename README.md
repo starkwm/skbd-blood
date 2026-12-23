@@ -1,16 +1,22 @@
-# skbd in Blood
+# skbd-blood
 
-A port of `skbd` to [Blood](https://blood-lang.org/), with no C sources. Hot keys, key names and the run loop come from [stark-blood](https://github.com/starkwm/stark-blood). It reads the same configuration, takes the same options and uses the same lock file as the Swift version, so only one of the two can run at a time.
+Experimental [Blood](https://blood-lang.org/) port of [skbd](https://github.com/starkwm/skbd), the keyboard shortcut daemon for macOS.
+
+For everyday use, install [skbd](https://github.com/starkwm/skbd), the supported Swift version. This port has no releases.
+
+It has no C sources. Hot keys, key names and the run loop come from [stark-blood](https://github.com/starkwm/stark-blood). It reads the same configuration, takes the same options and uses the same lock file as skbd v0.0.11, so only one of the two can run at a time.
 
 Requires Blood 0.0.19 on Apple silicon. Blood is pre-alpha and changes without backward compatibility, so newer compilers may need source changes.
 
 ```sh
-blood test            # Run tests
-blood build -o skbd   # Optimized build
+make test    # Run tests
+make build   # Optimized build
 ./skbd --config ~/.config/skbd/skbdrc
 ```
 
-Grant the built executable Accessibility permission, as described in [getting started](../docs/getting-started.md#grant-accessibility-permission).
+Grant the built executable Accessibility permission, as described in [getting started](https://github.com/starkwm/skbd/blob/main/docs/getting-started.md#grant-accessibility-permission).
+
+See the skbd documentation for [configuration](https://github.com/starkwm/skbd/blob/main/docs/configuration.md) and [key bindings](https://github.com/starkwm/skbd/blob/main/docs/key-bindings.md).
 
 ## Code
 
@@ -32,3 +38,7 @@ Everything except starting commands runs on the main thread. Commands start on a
 - Help and usage errors call the command `skbd`; the Swift version prints `arguments`.
 - Usage errors do not suggest similar option names, and `-c -h` prints help.
 - Files hidden only by the Finder's hidden flag are loaded from a configuration directory. Dotfiles are still skipped.
+
+## License
+
+BSD 3-Clause. See [LICENSE](LICENSE).

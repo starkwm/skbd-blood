@@ -147,9 +147,7 @@ priv fn Lexer.on_newline(l: Lexer) -> bool {
 }
 
 priv fn Lexer.on_hex_digit(l: Lexer) -> bool {
-    if l.next != l.at + 1 { return false }
-    let c = l.source.byte(l.at)
-    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+    l.next == l.at + 1 && std.text.is_ascii_hexdigit(l.source.byte(l.at))
 }
 
 priv fn Lexer.skip_whitespace(mut l: Lexer) {

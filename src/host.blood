@@ -47,7 +47,7 @@ pub fn permission_guidance(major: u64, minor: u64, executable: Option<str>) -> s
     "Check Accessibility permission for skbd in System Settings > Privacy & Security > ${pane}.\nAdd ${subject}, then restart skbd.\nIf you upgraded or rebuilt skbd, remove the old entry and add the current executable again."
 }
 
-pub fn current_guidance() -> str needs { Mac, std.Unsafe, std.sys.Fs } {
+pub fn current_guidance() -> str needs { Mac, std.Unsafe, std.sys.Process } {
     let (major, minor) = macos_version()
     permission_guidance(major, minor, executable_path())
 }
@@ -63,11 +63,6 @@ priv fn macos_version() -> (u64, u64) needs { Mac, std.Unsafe } {
     (major, minor)
 }
 
-priv fn executable_path() -> Option<str> needs { Mac, std.Unsafe, std.sys.Fs } {
-    let size: u32 = 4096
-    let buffer = Mac.calloc(size.to_u64(), 1)
-    defer Mac.free(buffer)
-    if Mac.executable_path(buffer, mut size) != 0 { return .None }
-    let path = text_at(buffer)
-    .Some(std.sys.Fs.resolve(path) ?? path)
+priv fn executable_path() -> Option<str> needs { std.sys.Process } {
+    try { .Some(std.sys.Process.self_path()?) } catch { std.sys.IoError { .. } => .None }
 }

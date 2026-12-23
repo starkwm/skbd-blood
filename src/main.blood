@@ -32,7 +32,7 @@ priv fn absolute(path: str) -> str needs { std.sys.FsSys } {
 }
 
 /// Runs the daemon until SIGINT or SIGTERM. Returns the exit status.
-pub fn run(config_path: str, lock_path: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, macos.loop.MainLoop, macos.hotkeys.HotKeys, macos.keyboard.Keyboard, Mac, std.Unsafe } {
+pub fn run(config_path: str, lock_path: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, macos.loop.MainLoop, macos.hotkeys.HotKeys, macos.keyboard.Keyboard, Mac, std.Unsafe } {
     let lock: std.os.Fd = try { acquire_lock(lock_path)? } catch {
         e => {
             std.sys.Stdio.eprintln(match e {

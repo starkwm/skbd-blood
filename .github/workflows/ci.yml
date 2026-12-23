@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    name: Lint and test
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set up Blood
+        uses: starkwm/workflows/.github/actions/setup-blood@35ac98a372c1267cd707c4bfd63708afb6d79992
+      - name: Check
+        run: make check
+      - name: Lint
+        run: make lint
+      - name: Test
+        run: make test
+      - name: Build
+        run: make build

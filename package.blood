@@ -3,7 +3,7 @@ Package {
     name: "skbd"
     src: "src"
     entry: "skbd.main"
-    toolchain: "0.0.20"
+    toolchain: "0.0.22"
     ffi: Ffi {
         symbols: [
             "skbd_launch",

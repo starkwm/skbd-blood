@@ -10,7 +10,7 @@ For everyday use, install [skbd](https://github.com/starkwm/skbd), the supported
 
 It has no C sources. Hot keys, key names, file watching and the run loop come from [stark-blood](https://github.com/starkwm/stark-blood). It reads the same configuration, takes the same options and uses the same lock file as skbd v0.0.11, so only one of the two can run at a time.
 
-Requires Blood 0.0.20 on Apple silicon. Blood is pre-alpha and changes without backward compatibility, so newer compilers may need source changes.
+Requires Blood 0.0.22 on Apple silicon. Blood is pre-alpha and changes without backward compatibility, so newer compilers may need source changes.
 
 ```sh
 make test    # Run tests

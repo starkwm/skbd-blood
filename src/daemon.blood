@@ -9,9 +9,12 @@ priv const RELOAD: u64 = 1
 /// The commands of one configuration. A binding's id is `first` plus its index.
 priv struct Commands { first: u64, items: Vec<str> }
 
-pub struct Daemon {
+pub linear struct Daemon {
     priv config_path: str,
-    priv watcher: Watcher,
+    priv watch: configuration.watcher.Watch,
+    pub watch_fd: i32,
+    priv signals: std.sys.SignalWatcher,
+    priv signal_fd: Option<i32>,
     priv current: Commands,
     /// A press can still be waiting when a reload replaces its binding, so ids are never reused
     /// and the previous commands stay until the next reload.
@@ -27,47 +30,125 @@ pub fn current_layout() -> macos.keyboard.Layout needs { macos.keyboard.Keyboard
 
 pub enum Action { Continue, Run { command: str }, Stop }
 
-/// Binds `config`, and watches the file it came from and the keyboard layout.
-pub fn Daemon.start(l: macos.loop.Loop, move config_path: str, move watcher: Watcher, config: Configuration) -> Daemon needs { macos.loop.MainLoop, macos.hotkeys.HotKeys, macos.keyboard.Keyboard, Mac } fails { macos.hotkeys.Error, macos.loop.Error } {
-    let d = Daemon {
+/// Binds `config`, and watches the file it came from, termination signals, and the keyboard layout.
+pub fn Daemon.start(l: macos.loop.Loop, move config_path: str, config: Configuration) -> Daemon needs {
+    macos.loop.MainLoop,
+    macos.hotkeys.HotKeys,
+    macos.keyboard.Keyboard,
+    configuration.watcher.FileWatcher,
+    std.sys.Signals,
+} fails {
+    macos.hotkeys.Error,
+    macos.loop.Error,
+    configuration.watcher.Error,
+    std.sys.IoError,
+} {
+    let current = bind_config(l, 0, config)?
+
+    let watch = configuration.watcher.FileWatcher.open(config_path)?
+    let watch_fd = configuration.watcher.FileWatcher.poll_fd(watch)
+
+    let signals_res = try std.sys.Signals.open([.Int, .Term])
+    let signals = match move signals_res {
+        .Ok(s) => s
+        .Err(e) => {
+            configuration.watcher.FileWatcher.close(move watch)
+            fail e
+        }
+    }
+
+    if (try macos.loop.MainLoop.watch(l, watch_fd)) is .Err(e) {
+        close_signals_quiet(move signals)
+        configuration.watcher.FileWatcher.close(move watch)
+        fail e
+    }
+
+    let signal_fd: Option<i32> = if std.sys.Signals.poll_fd(signals) is .Some(bfd) {
+        .Some(bfd.raw_fd())
+    } else {
+        .None
+    }
+    if signal_fd is .Some(fd) {
+        if (try macos.loop.MainLoop.watch(l, fd)) is .Err(e) {
+            macos.loop.MainLoop.unwatch(l, watch_fd)
+            close_signals_quiet(move signals)
+            configuration.watcher.FileWatcher.close(move watch)
+            fail e
+        }
+    }
+
+    macos.keyboard.Keyboard.observe_layout(l)
+    Daemon {
         config_path: move config_path
-        watcher: move watcher
-        current: Commands { first: 0, items: [] }
+        watch: move watch
+        watch_fd
+        signals: move signals
+        signal_fd
+        current: move current
         previous: Commands { first: 0, items: [] }
     }
-    errdefer d.watcher.close()
-    d.bind(l, config)?
-    macos.loop.MainLoop.watch(l, d.watcher.queue)?
-    macos.keyboard.Keyboard.observe_layout(l)
-    d
 }
 
-pub fn Daemon.stop(move d: Daemon, l: macos.loop.Loop) needs { macos.loop.MainLoop, Mac } {
-    macos.loop.MainLoop.unwatch(l, d.watcher.queue)
-    d.watcher.close()
+pub fn Daemon.stop(move d: Daemon, l: macos.loop.Loop) needs { macos.loop.MainLoop, configuration.watcher.FileWatcher, std.sys.Signals } {
+    let Daemon { config_path, watch, watch_fd, signals, signal_fd, current, previous } = move d
+    let _ = config_path
+    let _ = current
+    let _ = previous
+    macos.loop.MainLoop.cancel(l, RELOAD)
+    macos.loop.MainLoop.unwatch(l, watch_fd)
+    if signal_fd is .Some(fd) { macos.loop.MainLoop.unwatch(l, fd) }
+    close_signals_quiet(move signals)
+    configuration.watcher.FileWatcher.close(move watch)
 }
 
-pub fn Daemon.handle(mut d: Daemon, l: macos.loop.Loop, event: macos.loop.Event) -> Action needs { macos.loop.MainLoop, macos.hotkeys.HotKeys, macos.keyboard.Keyboard, std.sys.Fs, std.sys.Stdio, Mac } {
+/// Drains pending termination signals (`SIGINT` or `SIGTERM`), returning `true` if one arrived.
+pub fn Daemon.signalled(d: Daemon) -> bool needs { std.sys.Signals } {
+    let saw = false
+    loop {
+        let received = try { std.sys.Signals.try_recv(d.signals)? } catch { std.sys.IoError { .. } => .None }
+        let .Some(_) = received else { break }
+        saw = true
+    }
+    saw
+}
+
+pub fn Daemon.handle(mut d: Daemon, l: macos.loop.Loop, event: macos.loop.Event) -> Action needs {
+    macos.loop.MainLoop,
+    macos.hotkeys.HotKeys,
+    macos.keyboard.Keyboard,
+    configuration.watcher.FileWatcher,
+    std.sys.Signals,
+    std.sys.Fs,
+    std.sys.Stdio,
+} {
     match event {
         .Hotkey(hit) => {
             let .Some(command) = d.command(hit.id) else { return .Continue }
             return .Run { command: move command }
         }
         .HotkeysRestarted => std.sys.Stdio.eprintln("event tap disabled by macOS, re-enabled")
-        .Ready(_) => {
-            let woke = d.watcher.poll()
-            if woke.signalled { return .Stop }
-            if woke.changed { macos.loop.MainLoop.after(l, RELOAD, DEBOUNCE_NS) }
+        .Ready(fd) => {
+            if d.signal_fd == .Some(fd) && d.signalled() { return .Stop }
+            if fd == d.watch_fd && configuration.watcher.FileWatcher.poll(d.watch) {
+                macos.loop.MainLoop.after(l, RELOAD, DEBOUNCE_NS)
+            }
         }
-        .Timer(_) | .LayoutChanged => d.reload(l)
-        .App(_) => {}
+        .Timer(id) if id == RELOAD => d.reload(l)
+        .LayoutChanged => d.reload(l)
+        .Timer(_) | .App(_) => {}
     }
     .Continue
 }
 
 /// Watches are renewed first, so an edit made while this reads raises a new change.
-priv fn Daemon.reload(mut d: Daemon, l: macos.loop.Loop) needs { macos.hotkeys.HotKeys, macos.keyboard.Keyboard, std.sys.Fs, std.sys.Stdio, Mac } {
-    d.watcher.renew()
+priv fn Daemon.reload(mut d: Daemon, l: macos.loop.Loop) needs {
+    macos.hotkeys.HotKeys,
+    macos.keyboard.Keyboard,
+    configuration.watcher.FileWatcher,
+    std.sys.Fs,
+    std.sys.Stdio,
+} {
+    configuration.watcher.FileWatcher.renew(d.watch)
     let config = try { load(d.config_path, current_layout())? } catch {
         e => {
             std.sys.Stdio.eprintln(e.message())
@@ -81,9 +162,22 @@ priv fn Daemon.reload(mut d: Daemon, l: macos.loop.Loop) needs { macos.hotkeys.H
 
 priv fn Daemon.bind(mut d: Daemon, l: macos.loop.Loop, config: Configuration) needs { macos.hotkeys.HotKeys } fails { macos.hotkeys.Error } {
     let first = d.current.first + d.current.items.len()
-    macos.hotkeys.HotKeys.bind(l, macos.hotkeys.Bindings { items: bindings(config.hot_keys, first), ignored_apps: config.blocked.clone() })?
-    let next = Commands { first, items: [k.command.clone() for k in config.hot_keys] }
+    let next = bind_config(l, first, config)?
     d.previous = std.mem.replace(mut d.current, move next)
+}
+
+priv fn bind_config(l: macos.loop.Loop, first: u64, config: Configuration) -> Commands needs { macos.hotkeys.HotKeys } fails { macos.hotkeys.Error } {
+    macos.hotkeys.HotKeys.bind(l, macos.hotkeys.Bindings { items: bindings(config.hot_keys, first), ignored_apps: config.blocked.clone() })?
+    Commands { first, items: [k.command.clone() for k in config.hot_keys] }
+}
+
+priv fn close_signals_quiet(move signals: std.sys.SignalWatcher) needs { std.sys.Signals } {
+    let _ = try {
+        std.sys.Signals.close(move signals)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
 }
 
 /// A configuration can give a key code that no keyboard sends. Those are left out.

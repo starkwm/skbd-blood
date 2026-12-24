@@ -47,7 +47,7 @@ pub fn load_source(path: str) -> str needs { std.sys.Fs } fails { LoadError } {
 
 /// The paths of the visible regular files directly inside `directory`, in name order. Symlinks
 /// are not regular files.
-pub fn regular_files(directory: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn regular_files(directory: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let names: Vec<str> = []
     for entry in std.sys.Fs.list(directory)? {
         if entry.kind is .File && !entry.name.starts_with(".") { names.push(entry.name.clone()) }
@@ -57,7 +57,7 @@ pub fn regular_files(directory: str) -> Vec<str> needs { std.sys.Fs } fails { st
 }
 
 /// What `path` is once symlinks are followed.
-pub fn follow(path: str) -> std.sys.FileKind needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn follow(path: str) -> std.sys.FileKind needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind
 }
 

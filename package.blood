@@ -3,6 +3,7 @@ Package {
     name: "skbd"
     src: "src"
     entry: "skbd.main"
+    toolchain: "0.0.20"
     ffi: Ffi {
         symbols: [
             "skbd_launch",
@@ -10,14 +11,10 @@ Package {
             "posix_spawn*",
             "_NSGetEnviron",
             "calloc",
-            "close",
             "confstr",
             "free",
             "getpwuid",
             "geteuid",
-            "kevent",
-            "kqueue",
-            "open",
             "signal",
             "strdup",
             "strlen",
@@ -29,5 +26,26 @@ Package {
         Batch { name: "skbd", include: ["src/*.blood"], exclude: ["src/*_tests.blood"] }
         Batch { name: "tests", marks: [.Test, .Leaf], include: ["src/*_tests.blood"] }
     ]
-    deps: [Dep { name: "macos", source: .Git { url: "https://github.com/starkwm/stark-blood.git", tag: "v0.3.0", path: "pkg/macos" }, allow_ffi: true, allow_callbacks: ["stark_macos_app_changed", "stark_macos_layout_changed", "stark_macos_ready", "stark_macos_tap"] }]
+    deps: [
+        Dep {
+            name: "macos"
+            source: .Git {
+                url: "https://github.com/starkwm/stark-blood.git"
+                rev: "a05b022fd14eb57e6c657f81ef15087b4b0b4f66"
+                path: "pkg/macos"
+            }
+            allow_ffi: true
+            allow_callbacks: ["stark_macos_app_changed", "stark_macos_layout_changed", "stark_macos_ready", "stark_macos_tap"]
+        }
+        Dep {
+            name: "configuration"
+            source: .Git {
+                url: "https://github.com/starkwm/stark-blood.git"
+                rev: "a05b022fd14eb57e6c657f81ef15087b4b0b4f66"
+                path: "pkg/configuration"
+            }
+            caps: [.Fs]
+            allow_ffi: true
+        }
+    ]
 }

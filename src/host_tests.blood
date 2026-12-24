@@ -20,9 +20,9 @@ fn append(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 /// Whether the watcher sees a change, renewing its watches as a reload does.
-fn changed(mut w: Watcher) -> bool needs { Mac, std.sys.Fs, std.sys.Clock } {
-    if !eventually({ => w.poll().changed }) { return false }
-    w.renew()
+fn changed(w: configuration.watcher.Watch) -> bool needs { configuration.watcher.FileWatcher, std.sys.Clock } {
+    if !eventually({ => configuration.watcher.FileWatcher.poll(w) }) { return false }
+    configuration.watcher.FileWatcher.renew(w)
     true
 }
 
@@ -59,7 +59,7 @@ test "a missing file and a broken symlink name the path that was asked for" {
 }
 
 test "watches a symlink's target through deletion, recreation and edits in place" {
-    provide { std.sys.Host, Mac } {
+    provide { std.sys.Host, configuration.Live } {
         let t = std.r#test.TempDir.with_prefix("skbd")?
         defer std.r#test.TempDir.close_quiet(move t)
         let root = std.sys.Fs.resolve(t.path())?
@@ -69,19 +69,19 @@ test "watches a symlink's target through deletion, recreation and edits in place
         put(target, "a")?
         std.sys.Fs.symlink("../targets/skbdrc", "${root}/config/skbdrc")?
 
-        let w = Watcher.new("${root}/config/skbdrc")
+        let w = configuration.watcher.FileWatcher.open("${root}/config/skbdrc")?
+        defer configuration.watcher.FileWatcher.close(move w)
         std.sys.Fs.remove(target)?
-        assert changed(mut w)
+        assert changed(w)
         put(target, "b")?
-        assert changed(mut w)
+        assert changed(w)
         append(target, "c")?
-        assert changed(mut w)
-        w.close()
+        assert changed(w)
     }
 }
 
 test "recovers when the configuration's parent directory is recreated" {
-    provide { std.sys.Host, Mac } {
+    provide { std.sys.Host, configuration.Live } {
         let t = std.r#test.TempDir.with_prefix("skbd")?
         defer std.r#test.TempDir.close_quiet(move t)
         let directory = "${std.sys.Fs.resolve(t.path())?}/config"
@@ -89,37 +89,37 @@ test "recovers when the configuration's parent directory is recreated" {
         std.sys.Fs.make_dir_all(directory)?
         put(file, "a")?
 
-        let w = Watcher.new(file.clone())
+        let w = configuration.watcher.FileWatcher.open(file)?
+        defer configuration.watcher.FileWatcher.close(move w)
         std.sys.Fs.remove_tree(directory)?
-        assert changed(mut w)
+        assert changed(w)
         std.sys.Fs.make_dir_all(directory)?
         put(file, "b")?
-        assert changed(mut w)
+        assert changed(w)
         append(file, "c")?
-        assert changed(mut w)
-        w.close()
+        assert changed(w)
     }
 }
 
 test "watches additions, edits and deletions inside a directory, and nothing else" {
-    provide { std.sys.Host, Mac } {
+    provide { std.sys.Host, configuration.Live } {
         let t = std.r#test.TempDir.with_prefix("skbd")?
         defer std.r#test.TempDir.close_quiet(move t)
         let directory = "${std.sys.Fs.resolve(t.path())?}/config"
         std.sys.Fs.make_dir_all(directory)?
         put("${directory}/10-first", "a")?
 
-        let w = Watcher.new(directory.clone())
+        let w = configuration.watcher.FileWatcher.open(directory)?
+        defer configuration.watcher.FileWatcher.close(move w)
         put("${directory}/20-second", "b")?
-        assert changed(mut w)
+        assert changed(w)
         append("${directory}/20-second", "c")?
-        assert changed(mut w)
+        assert changed(w)
         std.sys.Fs.remove("${directory}/20-second")?
-        assert changed(mut w)
+        assert changed(w)
         let _ = load_source(directory)?
         std.sys.Clock.sleep(std.time.millis(60))
-        assert w.poll() == Woke {}
-        w.close()
+        assert !configuration.watcher.FileWatcher.poll(w)
     }
 }
 

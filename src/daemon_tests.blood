@@ -1,35 +1,62 @@
-/// Tests of the daemon on a fake Mac, with a real configuration file.
+/// Hermetic tests of the daemon on a fake Mac, fake file watcher, and fake signals.
 namespace skbd
 
 priv const CMD_A: macos.hotkeys.Chord = macos.hotkeys.Chord { key: 0, modifiers: macos.keys.Modifiers { bits: macos.keys.LCMD } }
 
 /// Starts a daemon on `text`, saved at `path`.
-fn start_on(l: macos.loop.Loop, path: str, text: str) -> Daemon needs { macos.loop.MainLoop, macos.hotkeys.HotKeys, macos.keyboard.Keyboard, std.sys.Fs, Mac } fails { std.sys.IoError, ConfigError, macos.hotkeys.Error, macos.loop.Error } {
+fn start_on(l: macos.loop.Loop, path: str, text: str) -> Daemon needs {
+    macos.loop.MainLoop,
+    macos.hotkeys.HotKeys,
+    macos.keyboard.Keyboard,
+    configuration.watcher.FileWatcher,
+    std.sys.Signals,
+    std.sys.Fs,
+} fails {
+    std.sys.IoError,
+    ConfigError,
+    macos.hotkeys.Error,
+    macos.loop.Error,
+    configuration.watcher.Error,
+} {
     std.sys.write_text(path, text)?
-    Daemon.start(l, path.clone(), Watcher.new(path.clone()), load(path, current_layout())?)?
+    Daemon.start(l, path.clone(), load(path, current_layout())?)?
 }
 
-/// Handles every waiting event and returns the commands to run, or `stop`.
-fn drain(mut d: Daemon, l: macos.loop.Loop) -> Vec<str> needs { macos.loop.MainLoop, macos.hotkeys.HotKeys, macos.keyboard.Keyboard, std.sys.Fs, std.sys.Stdio, Mac } fails { macos.loop.Error } {
+/// Handles every waiting signal and event, returning the commands to run or `"stop"`.
+fn drain(mut d: Daemon, l: macos.loop.Loop) -> Vec<str> needs {
+    macos.loop.MainLoop,
+    macos.hotkeys.HotKeys,
+    macos.keyboard.Keyboard,
+    configuration.watcher.FileWatcher,
+    std.sys.Signals,
+    std.sys.Fs,
+    std.sys.Stdio,
+} fails { macos.loop.Error } {
     let ran: Vec<str> = []
+    if d.signalled() {
+        ran.push("stop")
+        return ran
+    }
     while macos.loop.MainLoop.next(l, .Some(0))? is .Some(event) {
         match d.handle(l, event) {
             .Continue => {}
             .Run { command } => ran.push(command.clone())
-            .Stop => ran.push("stop")
+            .Stop => {
+                ran.push("stop")
+                return ran
+            }
         }
     }
+    if d.signalled() { ran.push("stop") }
     ran
 }
 
 test "presses run the first matching command, and only passthrough keys are forwarded" {
-    provide { std.sys.Host, macos.fake.Mac, Mac } {
-        let t = std.r#test.TempDir.with_prefix("skbd")?
-        defer std.r#test.TempDir.close_quiet(move t)
+    provide { std.sys.MemFs, std.sys.SystemStdio, macos.fake.Mac, configuration.fake.Watcher, std.sys.Signals.Test } {
         let l = macos.loop.MainLoop.open()?
         defer macos.loop.MainLoop.close(move l)
-        let d = start_on(l, "${t.path()}/skbdrc", ".blocklist [\"Finder\"]\n0x10000: never\ncmd - a: eat\ncmd - a: second\na -> pass\n")?
-        defer d.stop(l)
+        let d = start_on(l, "/skbdrc", ".blocklist [\"Finder\"]\n0x10000: never\ncmd - a: eat\ncmd - a: second\na -> pass\n")?
+        defer Daemon.stop(move d, l)
 
         let plain = macos.hotkeys.Chord { key: 0, modifiers: NO_MODIFIERS }
         assert macos.fake.Control.press(CMD_A) == .Swallow
@@ -43,47 +70,62 @@ test "presses run the first matching command, and only passthrough keys are forw
 }
 
 test "an edit takes effect once it settles, and a waiting press still runs its old command" {
-    provide { std.sys.Host, macos.fake.Mac, Mac } {
-        let t = std.r#test.TempDir.with_prefix("skbd")?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let path = "${std.sys.Fs.resolve(t.path())?}/skbdrc"
+    provide { std.sys.MemFs, std.sys.SystemStdio, macos.fake.Mac, configuration.fake.Watcher, std.sys.Signals.Test } {
+        let path = "/skbdrc"
         let l = macos.loop.MainLoop.open()?
         defer macos.loop.MainLoop.close(move l)
         let d = start_on(l, path, "cmd - a: old")?
-        defer d.stop(l)
-        let queue = d.watcher.queue
+        defer Daemon.stop(move d, l)
+        let watch_fd = d.watch_fd
+        assert configuration.fake.Control.watched_paths() == [path.clone()]
 
-        std.sys.write_text(path, "cmd - a: new")?
-        macos.fake.Control.ready(queue)
+        // A change restarts the 200ms debounce timer and does not reload early.
+        std.sys.write_text(path, "cmd - a: mid")?
+        configuration.fake.Control.notify(watch_fd)
+        macos.fake.Control.ready(watch_fd)
         assert drain(mut d, l)?.is_empty()
         macos.fake.Control.advance(DEBOUNCE_NS - 1)
         let _ = macos.fake.Control.press(CMD_A)
         assert drain(mut d, l)? == ["old"]
+        assert configuration.fake.Control.renewals(watch_fd) == 0
 
+        // A second change resets the debounce window.
+        std.sys.write_text(path, "cmd - a: new")?
+        configuration.fake.Control.notify(watch_fd)
+        macos.fake.Control.ready(watch_fd)
+        assert drain(mut d, l)?.is_empty()
+        macos.fake.Control.advance(DEBOUNCE_NS - 1)
+        let _ = macos.fake.Control.press(CMD_A)
+        assert drain(mut d, l)? == ["old"]
+        assert configuration.fake.Control.renewals(watch_fd) == 0
+
+        // Once quiet for DEBOUNCE_NS, reload runs and a queued press still runs its old command.
         macos.fake.Control.advance(1)
         let _ = macos.fake.Control.press(CMD_A)
         assert drain(mut d, l)? == ["old"]
+        assert configuration.fake.Control.renewals(watch_fd) == 1
         let _ = macos.fake.Control.press(CMD_A)
         assert drain(mut d, l)? == ["new"]
 
+        // An invalid edit renews the watch and keeps the previous bindings.
         std.sys.write_text(path, "nonsense")?
-        macos.fake.Control.ready(queue)
+        configuration.fake.Control.notify(watch_fd)
+        macos.fake.Control.ready(watch_fd)
         let _ = drain(mut d, l)?
         macos.fake.Control.advance(DEBOUNCE_NS)
         let _ = drain(mut d, l)?
+        assert configuration.fake.Control.renewals(watch_fd) == 2
         let _ = macos.fake.Control.press(CMD_A)
         assert drain(mut d, l)? == ["new"]
     }
 }
 
 test "shortcuts move with the keyboard layout, and stay when it lacks their key" {
-    provide { std.sys.Host, macos.fake.Mac, Mac } {
-        let t = std.r#test.TempDir.with_prefix("skbd")?
-        defer std.r#test.TempDir.close_quiet(move t)
+    provide { std.sys.MemFs, std.sys.SystemStdio, macos.fake.Mac, configuration.fake.Watcher, std.sys.Signals.Test } {
         let l = macos.loop.MainLoop.open()?
         defer macos.loop.MainLoop.close(move l)
-        let d = start_on(l, "${t.path()}/skbdrc", "cmd - a: run")?
-        defer d.stop(l)
+        let d = start_on(l, "/skbdrc", "cmd - a: run")?
+        defer Daemon.stop(move d, l)
         let moved = macos.hotkeys.Chord { key: 12, modifiers: CMD_A.modifiers }
 
         macos.fake.Control.set_layout(macos.keyboard.Layout.new([macos.keyboard.Typed { key: 12, text: "a" }]))
@@ -99,19 +141,49 @@ test "shortcuts move with the keyboard layout, and stay when it lacks their key"
     }
 }
 
+test "SIGINT and SIGTERM stop the daemon cleanly" {
+    provide { std.sys.MemFs, std.sys.SystemStdio, macos.fake.Mac, configuration.fake.Watcher, std.sys.Signals.Test } {
+        let l = macos.loop.MainLoop.open()?
+        defer macos.loop.MainLoop.close(move l)
+
+        for sig in [std.sys.Signal.Int, std.sys.Signal.Term] {
+            {
+                let d = start_on(l, "/skbdrc", "cmd - a: run")?
+                defer Daemon.stop(move d, l)
+                assert std.sys.Signals.Test.open_count() == 1
+                assert std.sys.Signals.Test.is_watching(.Int)
+                assert std.sys.Signals.Test.is_watching(.Term)
+                assert !std.sys.Signals.Test.is_watching(.Hup)
+
+                std.sys.Signals.Test.inject(.Hup)
+                assert drain(mut d, l)?.is_empty()
+
+                std.sys.Signals.Test.inject(sig)
+                assert drain(mut d, l)? == ["stop"]
+            }
+            assert std.sys.Signals.Test.open_count() == 0
+            assert configuration.fake.Control.watched_paths().is_empty()
+        }
+    }
+}
+
 test "without permission the daemon does not start" {
-    provide { std.sys.Host, macos.fake.Mac, Mac } {
+    provide { std.sys.MemFs, std.sys.SystemStdio, macos.fake.Mac, configuration.fake.Watcher, std.sys.Signals.Test } {
         macos.fake.Control.permit(false)
         let l = macos.loop.MainLoop.open()?
         defer macos.loop.MainLoop.close(move l)
         let started = try {
-            let d = Daemon.start(l, "/none", Watcher.new("/none"), Configuration { hot_keys: [], blocked: [] })?
-            d.stop(l)
+            let d = Daemon.start(l, "/none", Configuration { hot_keys: [], blocked: [] })?
+            Daemon.stop(move d, l)
             true
         } catch {
             macos.hotkeys.Error.NotPermitted | macos.hotkeys.Error.TapFailed => false
             macos.loop.Error.NotMainThread | macos.loop.Error.AlreadyOpen | macos.loop.Error.WatchFailed | macos.loop.Error.LoopFailed => true
+            configuration.watcher.Error.QueueFailed => true
+            std.sys.IoError { .. } => true
         }
         assert !started
+        assert configuration.fake.Control.watched_paths().is_empty()
+        assert std.sys.Signals.Test.open_count() == 0
     }
 }

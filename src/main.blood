@@ -3,9 +3,11 @@ namespace skbd
 
 /// The status `sysexits.h` gives a usage error, as the Swift version exits with.
 priv const EX_USAGE: u8 = 64
+priv const SIGCHLD: i32 = 20
+priv const SIG_IGN: u64 = 1
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.FsSys, macos.Live, Mac, std.Unsafe } {
+    provide { std.sys.Host, std.sys.FsSys, macos.Live, configuration.Live, Mac, std.Unsafe } {
         let arguments = try {
             let given = cli.try_parse_env_as<Arguments>("", "")?
             // An empty path would resolve to the current directory and load every file in it.
@@ -32,7 +34,19 @@ priv fn absolute(path: str) -> str needs { std.sys.FsSys } {
 }
 
 /// Runs the daemon until SIGINT or SIGTERM. Returns the exit status.
-pub fn run(config_path: str, lock_path: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, macos.loop.MainLoop, macos.hotkeys.HotKeys, macos.keyboard.Keyboard, Mac, std.Unsafe } {
+pub fn run(config_path: str, lock_path: str) -> u8 needs {
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Env,
+    std.sys.Stdio,
+    std.sys.Signals,
+    macos.loop.MainLoop,
+    macos.hotkeys.HotKeys,
+    macos.keyboard.Keyboard,
+    configuration.watcher.FileWatcher,
+    Mac,
+    std.Unsafe,
+} {
     let lock: std.os.Fd = try { acquire_lock(lock_path)? } catch {
         e => {
             std.sys.Stdio.eprintln(match e {
@@ -53,14 +67,11 @@ pub fn run(config_path: str, lock_path: str) -> u8 needs { std.sys.Fs, std.sys.P
     }
 
     // Children are never waited for; ignoring SIGCHLD lets the kernel reap them.
-    let _ = Mac.signal(SIGCHLD, 1)
+    let _ = Mac.signal(SIGCHLD, SIG_IGN)
     let shell_path = std.sys.Env.var("SHELL") ?? ""
     let shell = make_shell(if shell_path.is_empty() { "/bin/bash" } else { shell_path })
-    let watcher = Watcher.new(config_path.clone())
-    watcher.catch_signal(SIGINT)
-    watcher.catch_signal(SIGTERM)
 
-    try { serve(shell, config_path, move watcher, config)?; 0 } catch {
+    try { serve(shell, config_path, config)?; 0 } catch {
         macos.hotkeys.Error.NotPermitted | macos.hotkeys.Error.TapFailed => {
             std.sys.Stdio.eprintln("error starting the event tap: failed to create event tap")
             std.sys.Stdio.eprintln(current_guidance())
@@ -70,15 +81,39 @@ pub fn run(config_path: str, lock_path: str) -> u8 needs { std.sys.Fs, std.sys.P
             std.sys.Stdio.eprintln("error running the main loop")
             1
         }
+        configuration.watcher.Error.QueueFailed => {
+            std.sys.Stdio.eprintln("error watching the configuration")
+            1
+        }
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error watching signals")
+            1
+        }
     }
 }
 
-priv fn serve(shell: u64, config_path: str, move watcher: Watcher, config: Configuration) needs { std.sys.Fs, std.sys.Stdio, macos.loop.MainLoop, macos.hotkeys.HotKeys, macos.keyboard.Keyboard, Mac, std.Unsafe } fails { macos.loop.Error, macos.hotkeys.Error } {
+priv fn serve(shell: u64, config_path: str, config: Configuration) needs {
+    std.sys.Fs,
+    std.sys.Stdio,
+    std.sys.Signals,
+    macos.loop.MainLoop,
+    macos.hotkeys.HotKeys,
+    macos.keyboard.Keyboard,
+    configuration.watcher.FileWatcher,
+    Mac,
+    std.Unsafe,
+} fails {
+    macos.loop.Error,
+    macos.hotkeys.Error,
+    configuration.watcher.Error,
+    std.sys.IoError,
+} {
     let l = macos.loop.MainLoop.open()?
     defer macos.loop.MainLoop.close(move l)
-    let d = Daemon.start(l, config_path.clone(), move watcher, config)?
-    defer d.stop(l)
+    let d = Daemon.start(l, config_path.clone(), config)?
+    defer Daemon.stop(move d, l)
     loop {
+        if d.signalled() { break }
         let .Some(event) = macos.loop.MainLoop.next(l, .None)? else { continue }
         match d.handle(l, event) {
             .Continue => {}

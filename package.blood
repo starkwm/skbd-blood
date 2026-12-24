@@ -31,7 +31,7 @@ Package {
             name: "macos"
             source: .Git {
                 url: "https://github.com/starkwm/stark-blood.git"
-                rev: "a05b022fd14eb57e6c657f81ef15087b4b0b4f66"
+                tag: "v0.4.0"
                 path: "pkg/macos"
             }
             allow_ffi: true
@@ -41,7 +41,7 @@ Package {
             name: "configuration"
             source: .Git {
                 url: "https://github.com/starkwm/stark-blood.git"
-                rev: "a05b022fd14eb57e6c657f81ef15087b4b0b4f66"
+                tag: "v0.4.0"
                 path: "pkg/configuration"
             }
             caps: [.Fs]
